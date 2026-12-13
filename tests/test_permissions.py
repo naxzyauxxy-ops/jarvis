@@ -19,14 +19,16 @@ def test_tier_parse():
     assert Tier.parse(None) == Tier.STANDARD
 
 
-def test_path_tiers(tmp_path):
-    root = tmp_path / "Documents"
-    root.mkdir()
-    roots = [root.resolve()]
-    assert path_tier((root / "a.txt").resolve(), roots, write=False) == Tier.READ_ONLY
-    assert path_tier((root / "a.txt").resolve(), roots, write=True) == Tier.STANDARD
-    assert path_tier((tmp_path / "other.txt").resolve(), roots, write=False) == Tier.ELEVATED
-    assert path_tier((root / ".ssh" / "id_rsa").resolve(), roots, write=False) == Tier.ELEVATED
+def test_path_tiers():
+    # Pure paths (no filesystem): on Windows pytest's tmp_path lives under AppData, which is sensitive.
+    base = Path(Path.cwd().anchor) / "Users" / "me"
+    root = base / "Documents"
+    roots = [root]
+    assert path_tier(root / "a.txt", roots, write=False) == Tier.READ_ONLY
+    assert path_tier(root / "a.txt", roots, write=True) == Tier.STANDARD
+    assert path_tier(base / "other.txt", roots, write=False) == Tier.ELEVATED
+    assert path_tier(root / ".ssh" / "id_rsa", roots, write=False) == Tier.ELEVATED
+    assert path_tier(base / "AppData" / "Roaming" / "x", [base], write=False) == Tier.ELEVATED
     assert path_tier(Path("/etc/passwd"), roots, write=False) == Tier.ELEVATED
 
 
