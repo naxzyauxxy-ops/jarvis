@@ -1,0 +1,16 @@
+# Core daemon (always loaded — kept deliberately small)
+aiohttp>=3.9,<4
+psutil>=5.9
+pystray>=0.19 ; sys_platform == "win32"
+pillow>=10
+# Claude reasoning (imported lazily on first request)
+anthropic>=2.0
+# Desktop HUD window (runs in its own short-lived process)
+pywebview>=5.0 ; sys_platform == "win32"
+# Voice worker (runs in its own process, only during calls)
+numpy>=1.26
+faster-whisper>=1.0
+kokoro-onnx>=0.4
+onnxruntime>=1.17
+# Optional GPU telemetry (NVIDIA)
+nvidia-ml-py>=12.0 ; sys_platform == "win32"

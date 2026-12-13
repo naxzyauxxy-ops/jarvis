@@ -1,0 +1,13 @@
+html:has(body.comms), body.comms { overflow: auto; height: auto; min-height: 100%; }
+body.comms { padding-bottom: env(safe-area-inset-bottom); }
+body.comms .topbar { height: 52px; }
+.cview { padding: 14px; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+.cview .modal { margin-top: 10vh; }
+.cstage { position: relative; height: 44vh; min-height: 260px; }
+.cstage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cview .state-label, .cview .stage-sub { text-align: center; }
+.transcript { max-height: 32vh; }
+.transcript .scroll { min-height: 80px; }
+.cview .quick { justify-content: center; }
+.cview .controls .btn.big { min-width: 160px; }
+#ring .caller { animation: blink 1.2s steps(2) infinite; }

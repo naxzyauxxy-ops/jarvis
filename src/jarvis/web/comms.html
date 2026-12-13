@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#02060c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>J.A.R.V.I.S. Comms</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+<link rel="icon" href="/static/icons/icon-192.png">
+<link rel="stylesheet" href="/static/css/hud.css">
+<link rel="stylesheet" href="/static/css/comms.css">
+<script type="module" src="/static/js/comms.js"></script>
+</head>
+<body class="comms">
+  <header class="topbar">
+    <div class="logo">J.A.R.V.I.S.</div>
+    <div class="spacer"></div>
+    <div class="pill" id="pill-link">—</div>
+  </header>
+
+  <section id="view-pair" class="cview hidden">
+    <div class="panel modal">
+      <h1>PAIR THIS DEVICE</h1>
+      <div class="sub">Open the desktop HUD → <b>Pair phone</b> and enter the 6-digit code shown there.</div>
+      <form id="pair-form" autocomplete="off">
+        <div class="field"><label>Pairing code</label><input id="pair-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="000000"></div>
+        <div class="field"><label>Device name</label><input id="pair-name" maxlength="40" value="My phone"></div>
+        <div class="modal-actions"><span class="bad-text" id="pair-err"></span><button class="btn primary" type="submit">Pair</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section id="view-main" class="cview hidden">
+    <div class="cstage"><canvas id="reactor"></canvas></div>
+    <div class="state-label" id="state-label">STANDBY</div>
+    <div class="stage-sub" id="stage-sub">&nbsp;</div>
+
+    <div id="ring" class="ring-screen hidden">
+      <div class="caller">INCOMING CALL</div>
+      <div class="reason" id="ring-reason">J.A.R.V.I.S. is calling</div>
+      <div class="controls">
+        <button class="btn green big" id="btn-answer">✆ Answer</button>
+        <button class="btn danger big" id="btn-decline">✕ Decline</button>
+      </div>
+    </div>
+
+    <div class="controls" id="idle-controls">
+      <button class="btn primary big" id="btn-call">☎ Call Jarvis</button>
+    </div>
+    <div class="controls hidden" id="call-controls">
+      <button class="btn danger big" id="btn-hangup">✕ Hang up</button>
+    </div>
+
+    <div class="panel transcript"><h2>TRANSCRIPT <span>LIVE</span></h2><div class="scroll log" id="log"></div></div>
+
+    <form class="cmdline" id="cmd-form" autocomplete="off">
+      <input id="cmd" placeholder="Type to Jarvis…" spellcheck="false"><button class="btn primary">Send</button>
+    </form>
+
+    <div class="quick">
+      <button class="btn danger" id="q-kill">⏻ Kill switch</button>
+      <button class="btn amber" id="q-remote">Pause remote</button>
+      <button class="btn" id="q-dnd">DND</button>
+      <a class="btn" href="/">Full HUD</a>
+    </div>
+    <div class="panel"><h2>TASKS <span id="task-count"></span></h2><div id="tasks"><div class="empty">NO TASKS</div></div></div>
+  </section>
+</body>
+</html>

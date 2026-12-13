@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies (voice models not needed for unit tests)
+        run: pip install "aiohttp>=3.9,<4" psutil pillow "anthropic>=2.0" numpy pytest pytest-aiohttp pytest-asyncio ruff
+      - name: Lint
+        run: ruff check src tests
+      - name: Unit & smoke tests
+        run: python -m pytest -q

@@ -1,0 +1,105 @@
+name: Build Windows EXE
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for the build (e.g. 1.0.1)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.version }}"
+          if (-not $v -and "${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart("v") }
+          if (-not $v) { $v = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Building version $v"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest pytest-aiohttp pytest-asyncio
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Generate icons
+        run: python scripts/make_icons.py
+
+      - name: Build with PyInstaller (one-folder, windowed)
+        run: pyinstaller --noconfirm --clean jarvis.spec
+
+      - name: Smoke test — bundle self-check
+        shell: pwsh
+        run: |
+          $env:JARVIS_HOME = "$env:RUNNER_TEMP\jarvis-selftest"
+          $p = Start-Process -FilePath dist\JARVIS\JARVIS.exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:JARVIS_HOME\selftest.txt"
+          if ($p.ExitCode -ne 0) { throw "selftest failed ($($p.ExitCode))" }
+
+      - name: Smoke test — daemon boots and serves the API
+        shell: pwsh
+        run: |
+          $env:JARVIS_HOME = "$env:RUNNER_TEMP\jarvis-boot"
+          $p = Start-Process -FilePath dist\JARVIS\JARVIS.exe -ArgumentList "--headless","--no-tray" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-RestMethod http://127.0.0.1:8765/api/health; if ($r.name -eq "JARVIS") { $ok = $true; break } } catch {}
+          }
+          $code = try { (Invoke-WebRequest http://127.0.0.1:8765/api/state -SkipHttpErrorCheck).StatusCode } catch { 0 }
+          Stop-Process -Id $p.Id -Force
+          if (-not $ok) { throw "daemon did not come up" }
+          if ($code -ne 401) { throw "unauthenticated API returned $code (expected 401)" }
+          Write-Host "Daemon healthy; auth enforced."
+
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\JARVIS\* -DestinationPath "JARVIS-portable-${{ steps.ver.outputs.version }}.zip"
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          iscc /DAppVersion=${{ steps.ver.outputs.version }} installer\jarvis.iss
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-${{ steps.ver.outputs.version }}-windows
+          path: |
+            installer/Output/JARVIS-Setup-*.exe
+            JARVIS-portable-*.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: J.A.R.V.I.S. ${{ steps.ver.outputs.version }}
+          generate_release_notes: true
+          files: |
+            installer/Output/JARVIS-Setup-*.exe
+            JARVIS-portable-*.zip
