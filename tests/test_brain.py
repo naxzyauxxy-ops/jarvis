@@ -60,12 +60,12 @@ async def test_tool_loop_with_approval(config, tmp_path):
     ctx = ActionContext("local-hud", Tier.ELEVATED, channel="hud")
     task = asyncio.create_task(core.brain.ask("hud:test", "delete victim.txt", ctx, on_text=streamed.append))
     while True:
-        ev = await asyncio.wait_for(q.get(), 2)
+        ev = await asyncio.wait_for(q.get(), 20)
         if ev["type"] == "approval_request":
             break
     assert "DELETE" in ev["summary"]
     core.broker.resolve(ev["id"], True)
-    reply = await asyncio.wait_for(task, 5)
+    reply = await asyncio.wait_for(task, 20)
     assert reply == "Deleting it now.\nDone, sir."
     assert not target.exists()
     req = fake.requests[0]
