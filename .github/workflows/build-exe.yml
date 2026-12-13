@@ -3,6 +3,7 @@ name: Build Windows EXE
 on:
   push:
     tags: ["v*"]
+    branches: ["claude/jarvis-v1"]   # build an artifact on every push to this branch (release only on tags)
   workflow_dispatch:
     inputs:
       version:
