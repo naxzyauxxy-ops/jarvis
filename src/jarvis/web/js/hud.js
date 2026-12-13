@@ -5,7 +5,7 @@ import { VoiceCall, Ringtone } from "./voice.js";
 import { openWizard } from "./wizard.js";
 
 const $ = (id) => document.getElementById(id);
-const S = { state: null, tel: null, call: null, ringing: null, busy: false, netHist: [], chatLine: null, local: false };
+const S = { state: null, phone: null, phoneLevel: { mic: 0, out: 0 }, tel: null, call: null, ringing: null, busy: false, netHist: [], chatLine: null, local: false };
 const reactor = new Reactor($("reactor"));
 const ringtone = new Ringtone();
 const events = new EventSocket();
@@ -85,6 +85,8 @@ function log(text, cls = "", ts = Date.now() / 1000) {
 function computeState() {
   if (S.state?.flags?.kill_switch) return "alert";
   if (S.call) return S.callState || "connecting";
+  const pa = S.phone?.active;
+  if (pa) return pa.state === "active" ? (S.callState || "connecting") : "calling";
   if (S.ringing) return "calling";
   if (S.busy) return "processing";
   if ((S.state?.tasks || []).some(t => t.status === "running")) return "claude_code";
@@ -187,6 +189,55 @@ function upsert(list, item, key = "id") {
   const i = list.findIndex(x => x[key] === item[key]);
   if (i >= 0) list[i] = item; else list.unshift(item);
 }
+
+// ---------------------------------------------------------------- telephony
+const TEL_KIND = { sip: "SIP TRUNK", bluetooth_hfp: "BT PHONE", gsm_modem: "GSM MODEM" };
+function renderTelephony() {
+  const t = S.phone; if (!t) return;
+  const l = t.line || {}, st = t.enabled ? (l.state || "failed") : "disabled";
+  $("tel-kind").textContent = t.enabled ? (TEL_KIND[t.transport] || t.transport.toUpperCase()) : "OFF";
+  $("tel-dot").className = "dot " + ({ registered: "ok", ready: "ok", registering: "warn", failed: "bad" }[st] || "");
+  $("tel-state").textContent = { registered: "REGISTERED", ready: "LINE READY", registering: "REGISTERING…", failed: "LINE FAULT",
+    disabled: "LINE DISABLED", stopped: "LINE OFFLINE" }[st] || st.toUpperCase();
+  $("tel-num").textContent = t.my_number || "";
+  $("tel-detail").textContent = t.enabled ? (l.detail || "") : "Set up a phone number in Settings → Phone line.";
+  $("tel-detail").title = $("tel-detail").textContent;
+  const a = t.active;
+  $("tel-call").classList.toggle("hidden", !a);
+  $("tel-test").classList.toggle("hidden", !!a);
+  $("tel-test").disabled = !(st === "registered" || st === "ready");
+  if (a) {
+    $("tel-dir").textContent = a.direction === "inbound" ? "⇙" : "⇗";
+    $("tel-who").textContent = (a.direction === "inbound" ? "FROM " : "TO ") + a.number + (a.state === "active" ? "" : " · " + a.state.toUpperCase());
+    tickPhoneTimer();
+  }
+  // waveform: drive the reactor from the phone line's levels while a phone call is up
+  if (a && a.state === "active" && !S.call) reactor.setLevelSource(phoneBins);
+  else if (!S.call) reactor.setLevelSource(null);
+  renderStage();
+}
+const phoneBinArr = new Uint8Array(64);
+function phoneBins() {
+  const lv = Math.max(S.phoneLevel.out || 0, S.phoneLevel.mic || 0);
+  const t = performance.now() / 1000;
+  for (let i = 0; i < phoneBinArr.length; i++) {
+    const shape = Math.exp(-((i - 14) ** 2) / 220) + 0.35 * Math.exp(-((i - 34) ** 2) / 90);
+    phoneBinArr[i] = Math.min(255, 255 * lv * shape * (0.75 + 0.25 * Math.sin(t * 9 + i * 0.7)));
+  }
+  S.phoneLevel.out *= 0.92; S.phoneLevel.mic *= 0.92;  // decay between level events
+  return phoneBinArr;
+}
+function tickPhoneTimer() {
+  const a = S.phone?.active;
+  if (!a) return;
+  const secs = a.answered_at ? Math.max(0, Math.floor(Date.now() / 1000 - a.answered_at)) : 0;
+  $("tel-timer").textContent = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+}
+$("tel-test").onclick = async () => {
+  try { const r = await api("/api/telephony/test", { method: "POST" }); log(r.message, r.ok ? "warn" : "err"); if (!r.ok) toast(r.message); }
+  catch (e) { toast(e.message); }
+};
+$("tel-hang").onclick = async () => { try { await api("/api/telephony/hangup", { method: "POST" }); } catch (e) { toast(e.message); } };
 
 // ---------------------------------------------------------------- overlays
 function overlay(html, { dismiss = true } = {}) {
@@ -366,6 +417,7 @@ events.on("open", (state) => {
   $("pill-session").textContent = (state.session.local ? "DESKTOP" : state.session.name.toUpperCase()) + " · " + state.session.tier.toUpperCase();
   document.querySelectorAll(".local-only").forEach(n => n.classList.toggle("hidden", !S.local));
   renderFlags(); renderTasks(); renderApprovals(); renderCalls();
+  S.phone = state.telephony || null; renderTelephony();
   if (!$("log").children.length) {
     log(`J.A.R.V.I.S. online. Session: ${state.session.name} (${state.session.tier}). Type /help for commands.`, "jarvis");
   }
@@ -387,6 +439,15 @@ events.on("approval_request", (e) => { S.state.approvals.push({ id: e.id, summar
 events.on("approval_resolved", (e) => { S.state.approvals = S.state.approvals.filter(a => a.id !== e.id); renderApprovals(); });
 events.on("incoming_call", (e) => { upsert(S.state.calls, e.call); renderCalls(); if (!S.call) showIncoming(e.call); });
 events.on("call_update", (e) => { upsert(S.state.calls, e.call); renderCalls(); if (S.ringing && S.ringing.id === e.call.id && e.call.state !== "ringing") stopRing(); });
+events.on("telephony", (e) => {
+  const was = S.phone?.active;
+  S.phone = e; renderTelephony();
+  if (e.active && !was) log(`☎ Phone ${e.active.direction === "inbound" ? "call from" : "calling"} ${e.active.number}`, "warn");
+  if (!e.active && was) { S.callState = S.call ? S.callState : null; log("☎ Phone call ended", "warn"); renderStage(); }
+});
+events.on("call_state", (e) => { if (!S.call && S.phone?.active) { S.callState = e.state; renderStage(); } });
+events.on("audio_level", (e) => { if (!S.call) { S.phoneLevel.mic = Math.max(S.phoneLevel.mic, (e.mic || 0) * 3); S.phoneLevel.out = Math.max(S.phoneLevel.out, e.out || 0); } });
+events.on("call_transcript", (e) => { if (!S.call && e.text) log(`☎ ${e.text}`, e.role === "user" ? "user" : e.role === "system" ? "err" : "jarvis"); });
 events.on("call_suppressed", (e) => log(`Call suppressed (${e.why}): ${e.reason}`, "warn"));
 events.on("schedules", (e) => { S.state.schedules = e.schedules; });
 events.on("schedule_fired", (e) => log(`⏱ Schedule fired: ${e.name}`, "tool"));
@@ -405,6 +466,7 @@ events.on("chat_delta", (e) => {
 document.addEventListener("visibilitychange", () => events.telemetry(!document.hidden));
 setInterval(() => {
   $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false });
+  tickPhoneTimer();
   if (S.state) $("m-uptime").textContent = Math.floor((S.state.uptime += 1) / 3600) + "h " + Math.floor((S.state.uptime % 3600) / 60) + "m";
 }, 1000);
 reactor.start();

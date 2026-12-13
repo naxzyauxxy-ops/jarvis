@@ -107,7 +107,8 @@ def selftest() -> int:
     import importlib
 
     mods = ["jarvis.app", "jarvis.voice.worker", "jarvis.voice.stt", "jarvis.voice.tts", "jarvis.voice.session",
-            "jarvis.desktop.tray", "jarvis.desktop.hud_window", "anthropic", "aiohttp", "psutil", "PIL",
+            "jarvis.desktop.tray", "jarvis.desktop.hud_window", "jarvis.comms.phone", "jarvis.comms.lines.sip_trunk",
+            "jarvis.comms.lines.gsm_modem", "jarvis.comms.lines.bluetooth_hfp", "serial", "sounddevice", "anthropic", "aiohttp", "psutil", "PIL",
             "numpy", "onnxruntime", "ctranslate2", "faster_whisper", "kokoro_onnx"]
     if sys.platform == "win32":
         mods += ["pystray", "webview", "winsound"]

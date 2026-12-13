@@ -6,6 +6,8 @@ Voice calling costs nothing per month. Remote access stays private through Tails
 
 ![HUD](docs/images/hud.png)
 
+![A live phone call on the SIP line](docs/images/telephony-call.png)
+
 | Incoming call (desktop) | Phone app (PWA) | First-run wizard |
 |---|---|---|
 | ![](docs/images/incoming-call.png) | ![](docs/images/comms-phone.png) | ![](docs/images/wizard.png) |
@@ -26,6 +28,12 @@ Voice calling costs nothing per month. Remote access stays private through Tails
     `bm_george`). Piper and the built-in Windows voice are fallbacks.
   - Safety valves: Do-Not-Disturb, quiet hours, a per-reason cooldown and an hourly cap, so a crash loop
     can never flood your phone with calls.
+- **Real phone calls to your actual number.** Jarvis registers with any pay-as-you-go **SIP trunk**
+  (Telnyx, VoIP.ms, Zadarma, Twilio SIP…) through a built-in SIP/RTP stack. It **calls your cell** when a
+  task or build finishes or fails, and **answers when you call its number**, bridging the phone audio to
+  local Whisper → Claude → local Jarvis voice. There are no AI voice fees: you pay only the carrier's pennies
+  per minute. A free alternative is a spare Android phone over Bluetooth or a USB GSM modem. Inbound calls
+  need your keypad access code. See [docs/TELEPHONY.md](docs/TELEPHONY.md).
 - **Real desktop actions.** Files and folders, PowerShell, launching apps, process management, telemetry,
   scheduled routines. Three permission tiers control what is allowed, and elevated actions always wait for a
   human "yes".
@@ -42,6 +50,7 @@ Voice calling costs nothing per month. Remote access stays private through Tails
 |---|---|---|
 | Tray idle, cold | **~50 MB** | **0.0 %** (event-driven, no polling) |
 | After Claude has been used | ~110 MB (Anthropic SDK), trimmed back when quiet | 0.0 % |
+| Tray idle with the SIP line registered | **~46 MB** | **0.0 %** (25 s keep-alive packet only) |
 | During a call | + voice worker process ~450–500 MB | inference capped at ≤ half your physical cores, below-normal priority |
 | 60 s after the call ends | voice worker terminated: **0 MB** | 0.0 % |
 | HUD window open | separate WebView2 process, exits when closed | 24 fps idle / 60 fps active, **stops when hidden** |
@@ -65,6 +74,9 @@ instantly without loading any model. Details are in [docs/ARCHITECTURE.md](docs/
 3. In the HUD click **Pair phone**. On your phone open `https://<pc>.<tailnet>.ts.net/comms/`, enter the
    6-digit code, then use **Add to Home Screen**.
 4. Click **Test call**. Your phone should ring.
+5. Optional: to get a real phone number, open **Settings → Phone line**, enter your SIP trunk login and your
+   cell number, set an access code, and click **Call my cell now (test)**
+   ([full guide](docs/TELEPHONY.md)).
 
 The first call downloads the voice models once (~250 MB) into `%APPDATA%\JARVIS\models`. Click
 **Pre-load voice now** at the end of the wizard to get that out of the way.

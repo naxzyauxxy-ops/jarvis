@@ -12,5 +12,8 @@ numpy>=1.26
 faster-whisper>=1.0
 kokoro-onnx>=0.4
 onnxruntime>=1.17
+# Hardware phone carriers (imported only when a GSM modem / Bluetooth phone line is enabled)
+pyserial>=3.5
+sounddevice>=0.4.6
 # Optional GPU telemetry (NVIDIA)
 nvidia-ml-py>=12.0 ; sys_platform == "win32"

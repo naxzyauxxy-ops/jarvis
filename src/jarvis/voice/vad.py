@@ -45,6 +45,7 @@ class EnergyVAD:
         self._voiced = 0
         self.in_speech = False
         self.level = 0.0  # 0..1 for the reactor visualiser
+        self.boost = 1.0  # >1 while Jarvis speaks on a phone line: line echo must not count as barge-in
 
     def reset(self) -> None:
         self._buf.clear()
@@ -54,7 +55,7 @@ class EnergyVAD:
         self.in_speech = False
 
     def threshold(self) -> float:
-        return max(self.min_rms, self.noise * self.start_ratio)
+        return max(self.min_rms, self.noise * self.start_ratio) * (self.boost if not self.in_speech else 1.0)
 
     def feed(self, pcm: bytes) -> list[tuple]:
         """Returns events: ("start",) and ("end", utterance_bytes)."""

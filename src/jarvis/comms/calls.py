@@ -37,6 +37,7 @@ class Call:
     answered_at: float | None = None
     ended_at: float | None = None
     actor: str = "jarvis"
+    ringers: list = field(default_factory=list, repr=False)
 
     def public(self) -> dict:
         return {k: getattr(self, k) for k in ("id", "direction", "reason", "state", "created", "answered_at", "ended_at", "actor")}
@@ -91,10 +92,33 @@ class CallManager:
         return f"{base}/comms/?call={quote(call_id)}" if base else ""
 
     # ----- outbound ----------------------------------------------------
+    def _select_ringers(self, only=None) -> list:
+        """Which ringers alert the user: telephony.route = phone | app | both (phone falls back to app)."""
+        def avail(r) -> bool:
+            return getattr(r, "available", lambda: True)()
+
+        if only:
+            return [r for r in self.ringers if r.name in only and avail(r)]
+        route = self.config.get("telephony.route", "phone") if self.config.get("telephony.enabled") else "app"
+        phone = [r for r in self.ringers if r.name == "phone" and avail(r)]
+        app = [r for r in self.ringers if r.name != "phone" and avail(r)]
+        if route == "phone" and phone:
+            return phone
+        if route == "both":
+            return phone + app
+        return app
+
     async def place_call(self, reason: str, reason_key: str = "general", briefing: str = "", context: str = "",
-                         is_failure: bool = False, force: bool = False) -> dict:
+                         is_failure: bool = False, force: bool = False, only=None) -> dict:
         now = time.time()
         blocked = None if force and not self.is_killed() else self._blocked(reason_key, is_failure, now)
+        if force and not blocked and any(call.state in ("ringing", "active") for call in self.calls):
+            blocked = "already on a call"
+        ringers = self._select_ringers(only)
+        if not blocked and not ringers:
+            blocked = "phone line not ready" if only else "no way to reach you is configured"
+        if blocked and only:
+            return {"ok": False, "message": f"Call not placed ({blocked})."}
         if blocked:
             self._suppressed.append(reason)
             del self._suppressed[:-10]
@@ -111,10 +135,17 @@ class CallManager:
         audit.record("call_outbound", "jarvis", call=call.id, reason=reason)
         self.bus.publish("incoming_call", call=call.public(), reason=reason)
         details = reason if self.config.get("calls.include_details") else "Incoming call — tap Answer."
-        results = []
-        for r in self.ringers:
+        results, oks = [], []
+        call.ringers = ringers
+        for r in ringers:
             ok, msg = await r.ring(call, self.answer_url(call.id), details)
-            results.append(f"{r.name}: {'ok' if ok else msg}")
+            oks.append(ok)
+            results.append(f"{r.name}: {msg if ok and r.name == 'phone' else ('ok' if ok else msg)}")
+        if not any(oks) and all(r.name == "phone" for r in ringers):
+            call.state, call.ended_at = "missed", time.time()
+            audit.record("call_failed", "jarvis", call=call.id, why="; ".join(results))
+            self.bus.publish("call_update", call=call.public())
+            return {"ok": False, "call_id": call.id, "message": "Could not ring you (" + ", ".join(results) + ")."}
         self._play_local_ring()
         self._timeouts[call.id] = asyncio.create_task(self._ring_timeout(call))
         return {"ok": True, "call_id": call.id, "message": "Ringing the user's phone (" + ", ".join(results) + ")."}
@@ -129,10 +160,11 @@ class CallManager:
                 pass
 
     async def _ring_timeout(self, call: Call) -> None:
-        await asyncio.sleep(float(self.config.get("calls.ring_timeout_s", 60)))
+        await asyncio.sleep(float(self.config.get("calls.ring_timeout_s", 60)) + 5)
         if call.state == "ringing":
             call.state = "missed"
             call.ended_at = time.time()
+            self._cancel_ringers(call)
             audit.record("call_missed", "jarvis", call=call.id)
             self.bus.publish("call_update", call=call.public())
 
@@ -148,10 +180,19 @@ class CallManager:
                 t = self._timeouts.pop(call.id, None)
                 if t:
                     t.cancel()
+                self._cancel_ringers(call)
                 audit.record("call_answered", actor, call=call.id)
                 self.bus.publish("call_update", call=call.public())
                 return call
         return None
+
+    def _cancel_ringers(self, call: Call) -> None:
+        for r in call.ringers:
+            try:
+                if hasattr(r, "cancel"):
+                    asyncio.get_running_loop().create_task(r.cancel(call))
+            except RuntimeError:
+                pass
 
     def start_inbound(self, actor: str) -> Call:
         call = Call(secrets.token_urlsafe(9), "inbound", "user call", state="active", answered_at=time.time(), actor=actor)
@@ -167,6 +208,7 @@ class CallManager:
                 t = self._timeouts.pop(call.id, None)
                 if t:
                     t.cancel()
+                self._cancel_ringers(call)
                 audit.record("call_declined", actor, call=call.id)
                 self.bus.publish("call_update", call=call.public())
                 return True

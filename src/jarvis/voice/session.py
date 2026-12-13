@@ -56,13 +56,14 @@ class SentenceSplitter:
 
 
 class CallSession:
-    def __init__(self, app, transport, call, ctx: ActionContext, mode: str = "vad"):
+    def __init__(self, app, transport, call, ctx: ActionContext, mode: str = "vad", phone: bool = False):
         self.app = app
         self.t = transport
         self.call = call
         self.ctx = ctx
         self.ctx.meta["key"] = f"call:{call.id}"
         self.mode = mode  # "vad" (hands-free) or "ptt" (push-to-talk)
+        self.phone = phone  # real phone line (8 kHz, no browser echo canceller)
         self.vad = EnergyVAD(silence_ms=int(app.config.get("voice.vad_silence_ms", 700)))
         self.state = ""
         self.audio_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=400)
@@ -80,6 +81,8 @@ class CallSession:
     async def set_state(self, state: str) -> None:
         if state != self.state:
             self.state = state
+            if self.phone:
+                self.vad.boost = float(self.app.config.get("telephony.barge_in_boost", 2.5)) if state == "speaking" else 1.0
             await self.t.send_control({"type": "state", "state": state})
             self.app.bus.publish("call_state", call_id=self.call.id, state=state)
 

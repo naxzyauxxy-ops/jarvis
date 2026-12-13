@@ -1,7 +1,7 @@
 // First-run initialisation wizard (also used as the Settings screen).
 import { api, fmt, toast } from "./api.js";
 
-const STEPS = ["identity", "claude", "code", "remote", "performance", "finish"];
+const STEPS = ["identity", "claude", "code", "remote", "phone", "performance", "finish"];
 
 export function openWizard(state, { overlay, first = false, onSaved }) {
   const c = state.config;
@@ -27,10 +27,12 @@ export function openWizard(state, { overlay, first = false, onSaved }) {
       const path = n.dataset.path;
       let value = n.type === "checkbox" ? n.checked : n.value;
       if (n.type === "number") value = Number(value);
+      if (n.dataset.list !== undefined) value = String(value).split(",").map(x => x.trim()).filter(Boolean);
+      if (n.dataset.secret !== undefined && (value === "••••" || value === "")) return;
       if (path === "anthropic_api_key" && (!value || value.startsWith("••••"))) return;
       if (path === "calls.ntfy_token" && value === "••••") return;
       const before = path.split(".").reduce((o, k) => (o ? o[k] : undefined), c);
-      if (String(before) !== String(value)) changes[path] = value;
+      if (JSON.stringify(before) !== JSON.stringify(value) && String(before) !== String(value)) changes[path] = value;
     });
   }
 
@@ -63,6 +65,37 @@ export function openWizard(state, { overlay, first = false, onSaved }) {
       ${check("f-fail", "calls.failures_bypass_quiet_hours", "Failures may ring during quiet hours")}
       ${select("f-rtier", "remote.max_tier", "Permission ceiling for paired phones", [["read_only", "Read-only"], ["standard", "Standard (recommended)"], ["elevated", "Elevated (approval still required)"]])}
       ${check("f-rappr", "remote.remote_can_approve_elevated", "Allow phones to approve elevated actions")}`,
+    phone: () => `<h1>PHONE LINE</h1><div class="sub">Real calls to and from your actual phone number. Speech stays on this PC; no voice subscriptions.</div>
+      <div class="note" id="tel-box">Checking line…</div>
+      ${check("f-ten", "telephony.enabled", "Enable the phone line")}
+      <div class="row2">${select("f-tkind", "telephony.transport", "Carrier", [["sip", "SIP trunk — pay-as-you-go number (Telnyx, VoIP.ms, Zadarma, Twilio…)"], ["bluetooth_hfp", "Spare Android phone over Bluetooth (free)"], ["gsm_modem", "USB GSM voice modem (free)"]])}
+      ${field("f-tnum", "telephony.my_number", "Your cell number", "International format, e.g. +15551234567. The only number I will ever dial.", 'placeholder="+15551234567"')}</div>
+      <div class="row2">${field("f-tpin", "telephony.pin", "Access code for calls to me", "Typed on your keypad when you call in (caller ID can be faked). Without it, phone calls are read-only.", 'type="password" inputmode="numeric" autocomplete="off" data-secret')}
+      ${select("f-troute", "telephony.route", "When I need you", [["phone", "Ring your phone number (app if the line is down)"], ["both", "Phone number and app"], ["app", "App only (ntfy)"]])}</div>
+      ${field("f-tallow", "telephony.allowed_callers", "Who may call me", "Comma-separated. Empty = only your cell. Everyone else is rejected without answering.", 'data-list placeholder="+15551234567"')}
+      <div class="tel-sec" data-kind="sip">
+        <div class="row2">${field("f-ssrv", "telephony.sip.server", "SIP server", "From your trunk, e.g. sip.telnyx.com · newyork1.voip.ms · sip.zadarma.com")}
+        ${select("f-stp", "telephony.sip.transport", "Transport", [["udp", "UDP (most common)"], ["tcp", "TCP"], ["tls", "TLS (encrypted signalling)"]])}</div>
+        <div class="row2">${field("f-susr", "telephony.sip.username", "SIP username")}
+        ${field("f-spw", "telephony.sip.password", "SIP password", "Stored encrypted.", 'type="password" autocomplete="off" data-secret')}</div>
+        <div class="row2">${field("f-sfrom", "telephony.sip.from_user", "Caller-ID user (optional)", "Some trunks want your Jarvis number here.")}
+        ${select("f-sdial", "telephony.dial_template", "Dial format", [["{e164}", "+15551234567 (E.164)"], ["{digits}", "15551234567 (digits only)"]])}</div>
+      </div>
+      <div class="tel-sec" data-kind="bluetooth_hfp">
+        <div class="note">Pair the spare phone with this PC (Bluetooth, allow calls/phone audio), enable USB debugging and install Android platform-tools.</div>
+        <div class="row2">${field("f-hin", "telephony.hfp.input_device", "Caller audio device", "Usually contains “Hands-Free”.")}
+        ${field("f-hout", "telephony.hfp.output_device", "Jarvis audio device")}</div>
+        ${field("f-hadb", "telephony.hfp.adb_path", "adb path (blank = auto)")}
+      </div>
+      <div class="tel-sec" data-kind="gsm_modem">
+        <div class="row2">${field("f-gport", "telephony.gsm.port", "Modem control port", "e.g. COM5")}
+        ${select("f-gaud", "telephony.gsm.audio", "Call audio", [["device", "USB sound interface (SIM7600 / EC25)"], ["serial", "Serial voice port (Huawei)"]])}</div>
+        <div class="row2">${field("f-gvp", "telephony.gsm.voice_port", "Voice port (serial audio)", "e.g. COM6")}
+        ${field("f-gin", "telephony.gsm.input_device", "Audio device (sound interface)")}</div>
+      </div>
+      <div class="controls" style="justify-content:flex-start"><button class="btn" id="tel-apply">Save & connect</button>
+      <button class="btn primary" id="tel-call">☎ Call my cell now (test)</button><button class="btn" id="tel-devs">List audio devices</button></div>
+      <div class="hint" id="tel-msg"></div>`,
     performance: () => `<h1>PERFORMANCE</h1><div class="sub">Voice models load only during calls and unload when idle.</div>
       <div class="row2">${select("f-stt", "voice.stt_model", "Speech recognition", [["tiny.en", "tiny.en — fastest (~75 MB)"], ["base.en", "base.en — balanced (~145 MB)"], ["small.en", "small.en — accurate (~480 MB)"]])}
       ${select("f-voice", "voice.kokoro_voice", "Voice", [["bm_george", "George — British, composed"], ["bm_lewis", "Lewis — British, deeper"], ["bm_daniel", "Daniel — British, crisp"], ["bm_fable", "Fable — British, warm"]])}</div>
@@ -98,6 +131,24 @@ export function openWizard(state, { overlay, first = false, onSaved }) {
         };
       };
       try { render(await api("/api/tailscale")); } catch (e) { box.textContent = e.message; }
+    }
+    if (name === "phone") {
+      const box = v("tel-box");
+      const kind = v("f-tkind");
+      const show = () => body.querySelectorAll(".tel-sec").forEach(n => n.classList.toggle("hidden", n.dataset.kind !== kind.value));
+      kind.onchange = show; show();
+      const paint = (st) => {
+        const l = st.line || {};
+        const cls = { registered: "ok-text", ready: "ok-text", failed: "bad-text" }[l.state] || "";
+        box.innerHTML = `Line: <b class="${cls}">${fmt.esc((l.state || "disabled").toUpperCase())}</b> ${l.detail ? "· " + fmt.esc(l.detail) : ""}`;
+      };
+      try { paint(await api("/api/telephony")); } catch (e) { box.textContent = e.message; }
+      v("tel-apply").onclick = async () => { if (await save(false)) { v("tel-msg").textContent = "Saved — connecting…"; setTimeout(async () => { try { paint(await api("/api/telephony")); v("tel-msg").textContent = ""; } catch { /* */ } }, 2500); } };
+      v("tel-call").onclick = async () => { try { if (!(await save(false))) return; const r = await api("/api/telephony/test", { method: "POST" }); v("tel-msg").textContent = r.message; } catch (e) { v("tel-msg").textContent = e.message; } };
+      v("tel-devs").onclick = async () => {
+        try { const r = await api("/api/telephony/audio-devices"); v("tel-msg").innerHTML = r.devices.map(d => d.error ? fmt.esc(d.error) : `${d.index}: ${fmt.esc(d.name)} (${d.inputs} in / ${d.outputs} out)`).join("<br>"); }
+        catch (e) { v("tel-msg").textContent = e.message; }
+      };
     }
     if (name === "finish") {
       v("wz-preload").onclick = async () => {

@@ -31,6 +31,10 @@ COMMON_PHRASES = [
     "Kill switch engaged. All operations halted.",
     "I didn't quite catch that, {title}.",
     "Downloading my voice matrix. This only happens once.",
+    "Please enter your access code, followed by the hash key.",
+    "Access granted.",
+    "That code is incorrect.",
+    "Access denied. Goodbye.",
 ]
 
 

@@ -19,7 +19,7 @@ from aiohttp import WSMsgType, web
 
 from .. import __version__, audit, paths
 from ..brain.claude import BrainUnavailable
-from ..comms.transports import WebSocketTransport
+from ..comms.channels import WebSocketChannel
 from ..security.auth import AuthError, Session
 from ..security.permissions import ActionContext, PermissionDenied
 from ..voice.session import CallSession
@@ -192,8 +192,42 @@ async def calls_test(request):
     audit.record("call_test", s.actor)
     r = await core.calls.place_call("This is a test call from your console.", reason_key="test",
                                     briefing="Test call, as requested. Uplink is stable and all systems are nominal.",
-                                    force=True)
+                                    force=True, only=tuple(x.name for x in core.calls.ringers if x.name != "phone"))
     return web.json_response(r)
+
+
+async def telephony_status(request):
+    return web.json_response(core_of(request).phone.status())
+
+
+async def telephony_test(request):
+    """HUD "Call my cell now (test)": dials telephony.my_number through the active carrier."""
+    core = core_of(request)
+    s = request[SESSION_KEY]
+    audit.record("phone_test", s.actor, **actor_meta(request))
+    return web.json_response(await core.phone.test_call())
+
+
+async def telephony_hangup(request):
+    core = core_of(request)
+    s = request[SESSION_KEY]
+    audit.record("phone_hangup", s.actor)
+    return web.json_response({"ok": await core.phone.hangup()})
+
+
+async def telephony_restart(request):
+    core = core_of(request)
+    s = require_local(request)
+    audit.record("phone_restart", s.actor)
+    await core.phone.start()
+    return web.json_response(core.phone.status())
+
+
+async def telephony_audio_devices(request):
+    require_local(request)
+    from ..comms.lines.audio_device import list_devices
+
+    return web.json_response({"devices": await asyncio.get_running_loop().run_in_executor(None, list_devices)})
 
 
 async def calls_decline(request):
@@ -437,7 +471,7 @@ async def ws_voice(request):
         await ws.send_str(json.dumps({"type": "error", "message": "Kill switch engaged."}))
         await ws.close()
         return ws
-    if core.active_call is not None:
+    if core.active_call is not None or core.phone.legs:
         await ws.send_str(json.dumps({"type": "error", "message": "Jarvis is already on a call."}))
         await ws.close()
         return ws
@@ -446,7 +480,7 @@ async def ws_voice(request):
     if call is None:
         call = core.calls.start_inbound(s.actor)
     audit.record("voice_session_start", s.actor, call=call.id, direction=call.direction, **actor_meta(request))
-    transport = WebSocketTransport(ws)
+    transport = WebSocketChannel(ws)
     session = CallSession(core, transport, call, ctx_for(core, s, "voice"), mode=start.get("mode", "vad"))
     core.active_call = session
     core.voice_sockets[ws] = s
@@ -493,6 +527,11 @@ def create_app(core: Jarvis) -> web.Application:
     r.add_post("/api/flags", set_flags)
     r.add_post("/api/calls/test", calls_test)
     r.add_post("/api/calls/{id}/decline", calls_decline)
+    r.add_get("/api/telephony", telephony_status)
+    r.add_post("/api/telephony/test", telephony_test)
+    r.add_post("/api/telephony/hangup", telephony_hangup)
+    r.add_post("/api/telephony/restart", telephony_restart)
+    r.add_get("/api/telephony/audio-devices", telephony_audio_devices)
     r.add_post("/api/tasks/claude-code", tasks_cc)
     r.add_get("/api/tasks/{id}", task_detail)
     r.add_post("/api/tasks/{id}/cancel", task_cancel)

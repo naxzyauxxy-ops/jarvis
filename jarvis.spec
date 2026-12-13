@@ -6,12 +6,15 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH)
+sys.path.insert(0, str(ROOT / "src"))  # so collect_submodules sees lazily-imported modules (phone carriers etc.)
 datas = [(str(ROOT / "src" / "jarvis" / "web"), "jarvis/web")]
 binaries = []
 hiddenimports = collect_submodules("jarvis")
+if "jarvis.comms.lines.sip_trunk" not in hiddenimports:
+    raise SystemExit("jarvis submodules not found — check pathex")
 
 # Packages that ship data files / native libraries PyInstaller can't infer.
-for pkg in ("kokoro_onnx", "espeakng_loader", "phonemizer", "faster_whisper", "ctranslate2", "onnxruntime", "tokenizers"):
+for pkg in ("kokoro_onnx", "espeakng_loader", "phonemizer", "faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "sounddevice", "_sounddevice_data", "serial"):
     try:
         d, b, h = collect_all(pkg)
         datas += d

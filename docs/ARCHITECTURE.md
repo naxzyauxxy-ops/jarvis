@@ -13,6 +13,9 @@ flowchart LR
     TS["tailscaled<br/>tailscale serve --https=443 → 127.0.0.1:8765"]
   end
   P["Phone: J.A.R.V.I.S. Comms PWA"]
+  C["Your cell (real number)"]
+  K["SIP trunk / Bluetooth phone / GSM modem"]
+  D <-- "SIP + RTP (G.711)" --> K <-- "phone network" --> C
   N["ntfy (ntfy.sh or self-hosted)"]
   A["Claude API"]
   D <--> H
@@ -67,6 +70,30 @@ WebSocket inside Tailscale's WireGuard tunnel. It needs no Opus or DTLS stack in
 still benefits from the browser's echo cancellation. A SIP softphone or USB GSM modem carrier can be
 registered with `register_transport()`, and another outbound ringer can implement `Ringer.ring()`.
 
+## Telephony
+
+`comms/transports.py` defines two interfaces. **`CallTransport`** is a carrier: it starts, registers, dials and
+accepts calls. **`CallLeg`** is one live call: 8 kHz PCM in and out, DTMF, and answer/reject/hangup. There are
+three carriers. `SipTrunkTransport` uses the built-in SIP stack in `comms/sip/`. `BluetoothHfpTransport` uses an
+Android phone driven over adb, with audio through Windows' Hands-Free endpoints. `GsmModemTransport` drives a
+modem with AT commands. Each is imported only when enabled. `comms/phone.py` (`PhoneBridge`) applies the policy:
+only dial `my_number`, allow-list inbound callers, check the DTMF access code, cap the tier and the call length.
+It then runs the same `CallSession` the app path uses, through a `LegChannel` that resamples between 24/16 kHz
+and 8 kHz.
+
+The SIP stack (`comms/sip/`, pure Python, about 1,000 lines) covers:
+
+- REGISTER with digest auth (MD5/SHA-256, `qop=auth`)
+- INVITE/ACK/CANCEL/BYE, re-INVITE/UPDATE/INFO/OPTIONS, and UDP retransmission timers
+- `rport`/`received` NAT learning and CRLF keep-alives
+- G.711 μ-law/A-law, RFC 4733 DTMF and symmetric RTP
+- UDP, TCP or TLS signalling
+
+The RTP sender runs only during a call. It sends 20 ms packets and fills idle time with silence to keep NAT
+mappings open. On receive, gaps and comfort noise become silence so the VAD can tell when the caller has finished.
+It was interoperability-tested against Asterisk 20: registration, outbound calls with an echo round trip, busy,
+cancel, inbound calls with DTMF, and TLS.
+
 ## File tree
 
 ```
@@ -83,9 +110,12 @@ src/jarvis/
   brain/             claude.py (manual tool loop, streaming, refusal fallbacks) · tools.py · persona.py
   tasks/             claude_code.py (headless runner) · manager.py (queue) · scheduler.py
   voice/             engine.py · worker.py · stt.py · tts.py · vad.py · session.py · phrase_cache.py · wakeword.py
-  comms/             calls.py (policy) · notify.py (ntfy) · transports.py (plug-in carriers)
+  comms/             calls.py (policy, routing) · notify.py (ntfy) · phone.py (PhoneBridge, PIN, allow-list)
+                     transports.py (CallTransport/CallLeg) · channels.py (app WebSocket / phone leg)
+    sip/             ua.py · rtp.py · message.py · sdp.py · digest.py · g711.py
+    lines/           sip_trunk.py · bluetooth_hfp.py · gsm_modem.py · audio_device.py · base.py
   system/            telemetry.py · actions.py · tailscale.py · autostart.py · memory.py
   desktop/           tray.py · hud_window.py · icon.py
   web/               index.html (HUD) · comms.html (PWA) · css/ · js/ · sw.js · manifest
-tests/               49 unit + API smoke tests
+tests/               73 unit, fake-trunk SIP, phone-policy and API smoke tests
 ```

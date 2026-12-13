@@ -1,76 +1,123 @@
-"""Voice transports. The call session talks to an abstract transport so other
-carriers (SIP softphone, USB GSM voice modem) can be plugged in later.
+"""Telephony carriers behind one interface, so core Jarvis never knows how a call is carried.
 
-Audio contract: inbound = mono int16 @ 16 kHz, outbound = mono int16 @ 24 kHz.
+  CallTransport  a carrier/line: registers, places calls, receives calls
+                 (SipTrunkTransport, BluetoothHfpTransport, GsmModemTransport)
+  CallLeg        one live call on a carrier: 8 kHz int16 PCM in/out, DTMF, control
+
+The Tailscale app path (PWA over private HTTPS/WSS) needs no carrier: it is the
+ntfy ringer + /ws/voice, and stays available alongside whichever line is active.
+
+Add a carrier with register_transport("name", factory) where factory(config_section)
+returns a CallTransport.
 """
 
 from __future__ import annotations
 
-import json
+import asyncio
+import importlib
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
-INBOUND_RATE = 16000
-OUTBOUND_RATE = 24000
+PHONE_RATE = 8000  # all CallLegs speak 8 kHz mono int16 little-endian
 
 
-class VoiceTransport(ABC):
-    name = "abstract"
+class CallLeg(ABC):
+    id: str
+    direction: str            # inbound | outbound
+    remote_number: str
+    state: str                # calling | ringing | incoming | active | ended
+    end_reason: str
+    status_code: int
+    answered_at: float | None
+    answered: asyncio.Event
+    ended: asyncio.Event
+    dtmf: asyncio.Queue
 
     @abstractmethod
-    async def send_audio(self, pcm24k: bytes) -> None: ...
+    def play(self, pcm8k: bytes) -> None: ...
 
     @abstractmethod
-    async def send_control(self, message: dict) -> None: ...
+    def flush(self) -> None: ...
 
     @abstractmethod
-    async def close(self) -> None: ...
+    def set_audio_handler(self, fn: Callable[[bytes], None]) -> None: ...
+
+    @abstractmethod
+    async def ring(self) -> None: ...
+
+    @abstractmethod
+    async def answer(self) -> None: ...
+
+    @abstractmethod
+    async def reject(self, code: int = 486) -> None: ...
+
+    @abstractmethod
+    async def hangup(self, reason: str = "local hangup") -> None: ...
+
+    @abstractmethod
+    def public(self) -> dict: ...
 
     @property
-    @abstractmethod
-    def closed(self) -> bool: ...
-
-
-class WebSocketTransport(VoiceTransport):
-    """Full-duplex audio over an authenticated WebSocket (served privately via Tailscale HTTPS).
-
-    The browser captures with getUserMedia({echoCancellation, noiseSuppression,
-    autoGainControl}) so its acoustic echo canceller keeps Jarvis's own voice
-    out of the mic — enabling natural barge-in.
-    """
-
-    name = "websocket"
-    CHUNK = 24000 * 2 // 5  # 200 ms per frame
-
-    def __init__(self, ws):
-        self.ws = ws
-
-    async def send_audio(self, pcm24k: bytes) -> None:
-        for i in range(0, len(pcm24k), self.CHUNK):
-            if self.ws.closed:
-                return
-            await self.ws.send_bytes(pcm24k[i:i + self.CHUNK])
-
-    async def send_control(self, message: dict) -> None:
-        if not self.ws.closed:
-            await self.ws.send_str(json.dumps(message))
-
-    async def close(self) -> None:
-        if not self.ws.closed:
-            await self.ws.close()
+    def tx_level(self) -> float:
+        return 0.0
 
     @property
-    def closed(self) -> bool:
-        return self.ws.closed
+    def queued_seconds(self) -> float:
+        return 0.0
 
 
-# Plug-in registry for future carriers: register_transport("sip", factory)
-_TRANSPORTS: dict[str, Callable[..., VoiceTransport]] = {"websocket": WebSocketTransport}
+class CallTransport(ABC):
+    kind = "abstract"
+    label = "Abstract line"
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.on_incoming: Callable[[CallLeg], Awaitable[None]] | None = None
+        self.on_status: Callable[[dict], None] | None = None
+
+    @abstractmethod
+    async def start(self) -> None: ...
+
+    @abstractmethod
+    async def stop(self) -> None: ...
+
+    @abstractmethod
+    async def dial(self, number: str) -> CallLeg: ...
+
+    @abstractmethod
+    def status(self) -> dict:
+        """{"state": ready|registered|registering|failed|stopped, "detail": str, ...}"""
+
+    @property
+    def ready(self) -> bool:
+        return self.status().get("state") in ("ready", "registered")
+
+    def _emit(self) -> None:
+        if self.on_status:
+            self.on_status(self.status())
 
 
-def register_transport(name: str, factory: Callable[..., VoiceTransport]) -> None:
-    _TRANSPORTS[name] = factory
+_BUILTIN = {
+    "sip": "jarvis.comms.lines.sip_trunk:SipTrunkTransport",
+    "bluetooth_hfp": "jarvis.comms.lines.bluetooth_hfp:BluetoothHfpTransport",
+    "gsm_modem": "jarvis.comms.lines.gsm_modem:GsmModemTransport",
+}
+_TRANSPORTS: dict[str, Callable[[dict], CallTransport]] = {}
 
 
-def get_transport(name: str) -> Callable[..., VoiceTransport]:
-    return _TRANSPORTS[name]
+def register_transport(kind: str, factory: Callable[[dict], CallTransport]) -> None:
+    _TRANSPORTS[kind] = factory
+
+
+def available_transports() -> list[str]:
+    return sorted(set(_BUILTIN) | set(_TRANSPORTS))
+
+
+def create_transport(kind: str, cfg: dict) -> CallTransport:
+    factory = _TRANSPORTS.get(kind)
+    if factory is None:
+        if kind not in _BUILTIN:
+            raise KeyError(f"unknown call transport '{kind}' (available: {', '.join(available_transports())})")
+        module, _, cls = _BUILTIN[kind].partition(":")
+        factory = getattr(importlib.import_module(module), cls)  # imported lazily: idle RAM stays flat
+    return factory(cfg)

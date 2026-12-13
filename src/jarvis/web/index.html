@@ -75,6 +75,14 @@
         <h2>AUTHORISATION <span>03</span></h2>
         <div id="approvals"><div class="empty">NO PENDING REQUESTS</div></div>
       </div>
+      <div class="panel" id="tel-panel">
+        <h2>TELEPHONY <span id="tel-kind">OFF</span></h2>
+        <div class="tel-line"><i class="dot" id="tel-dot"></i><b id="tel-state">LINE DISABLED</b><span class="tel-num" id="tel-num"></span></div>
+        <div class="tel-detail" id="tel-detail">Set up a phone number in Settings → Phone line.</div>
+        <div class="tel-call hidden" id="tel-call"><span id="tel-dir">☎</span><span id="tel-who"></span><span class="tel-timer" id="tel-timer">00:00</span>
+          <button class="btn danger" id="tel-hang">✕</button></div>
+        <button class="btn" id="tel-test">☎ Call my cell now (test)</button>
+      </div>
       <div class="panel grow">
         <h2>TASK QUEUE <span id="task-count">0 ACTIVE</span></h2>
         <div class="scroll" id="tasks"><div class="empty">NO TASKS YET</div></div>

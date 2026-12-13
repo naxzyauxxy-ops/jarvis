@@ -18,7 +18,7 @@ from typing import Any
 
 from . import paths, secretstore
 
-SECRET_KEYS = {"anthropic_api_key", "calls.ntfy_token"}
+SECRET_KEYS = {"anthropic_api_key", "calls.ntfy_token", "telephony.sip.password", "telephony.pin"}
 
 DEFAULTS: dict[str, Any] = {
     "setup_complete": False,
@@ -88,6 +88,61 @@ DEFAULTS: dict[str, Any] = {
         "call_on_task_failed": True,
         "call_on_schedule": True,
     },
+    "telephony": {
+        "enabled": False,
+        "transport": "sip",            # sip | bluetooth_hfp | gsm_modem
+        "my_number": "",               # your cell in E.164, e.g. +15551234567 (the ONLY number Jarvis dials)
+        "dial_template": "{e164}",     # how the carrier wants it: {e164} (+1555…) or {digits} (1555…)
+        "route": "phone",              # alerts: phone (falls back to app) | app | both
+        "allow_inbound": True,
+        "allowed_callers": [],         # empty = only my_number; "*" = anyone (still needs the PIN)
+        "pin": "",                     # keypad access code for inbound calls (stored encrypted)
+        "pin_on_outbound": False,
+        "max_tier": "standard",        # ceiling for phone sessions (read_only without a PIN)
+        "can_approve_elevated": False,
+        "answer_delay_s": 1.0,
+        "max_call_minutes": 30,
+        "barge_in_boost": 2.5,         # louder speech needed to interrupt Jarvis on a phone line
+        "sip": {
+            "server": "",              # e.g. sip.telnyx.com, newyork1.voip.ms, sip.zadarma.com
+            "port": 0,                 # 0 = 5060 (udp/tcp) / 5061 (tls)
+            "transport": "udp",        # udp | tcp | tls
+            "username": "",
+            "password": "",
+            "auth_username": "",
+            "domain": "",
+            "from_user": "",           # caller-ID user if your trunk wants your number here
+            "display_name": "J.A.R.V.I.S.",
+            "register": True,
+            "expires": 300,
+            "codecs": ["pcmu", "pcma"],
+            "rtp_port_min": 10000,
+            "rtp_port_max": 20000,
+            "local_port": 0,
+            "keepalive_s": 25,
+            "trusted_ips": [],
+            "public_ip": "",
+            "tls_verify": True,
+        },
+        "hfp": {                       # spare Android phone: Bluetooth audio + adb control
+            "adb_path": "",
+            "serial": "",
+            "input_device": "Hands-Free",
+            "output_device": "Hands-Free",
+            "sample_rate": 8000,
+        },
+        "gsm": {                       # USB 3G/4G voice modem
+            "port": "",                # control port, e.g. COM5
+            "baud": 115200,
+            "audio": "device",         # device (USB sound interface) | serial (Huawei voice port)
+            "voice_port": "",
+            "input_device": "",
+            "output_device": "",
+            "sample_rate": 8000,
+            "init": [],
+            "audio_on": [],
+        },
+    },
     "telemetry": {"interval_s": 1.5, "lhm_url": ""},
     "autostart": False,
     "schedules": [],
@@ -103,13 +158,17 @@ ENV_MAP = {
     "JARVIS_NTFY_SERVER": "calls.ntfy_server",
     "JARVIS_NTFY_TOKEN": "calls.ntfy_token",
     "JARVIS_PUBLIC_URL": "remote.public_url",
+    "JARVIS_MY_NUMBER": "telephony.my_number",
+    "JARVIS_SIP_SERVER": "telephony.sip.server",
+    "JARVIS_SIP_USERNAME": "telephony.sip.username",
+    "JARVIS_SIP_PASSWORD": "telephony.sip.password",
 }
 
 # Keys the HUD may change through the settings API.
 EDITABLE_PREFIXES = (
     "anthropic_api_key", "model", "effort", "voice_effort", "use_refusal_fallbacks", "user_title",
     "remote.public_url", "remote.max_tier", "remote.remote_can_approve_elevated", "remote.serve_off_on_kill",
-    "permissions.", "apps", "routines", "claude_code.", "voice.", "calls.", "telemetry.", "autostart",
+    "permissions.", "apps", "routines", "claude_code.", "voice.", "calls.", "telephony.", "telemetry.", "autostart",
     "setup_complete",
 )
 
@@ -271,5 +330,7 @@ class Config:
         key = data.get("anthropic_api_key", "")
         data["anthropic_api_key"] = ("•••• " + key[-4:]) if key else ""
         data["calls"]["ntfy_token"] = "••••" if data["calls"].get("ntfy_token") else ""
+        data["telephony"]["sip"]["password"] = "••••" if data["telephony"]["sip"].get("password") else ""
+        data["telephony"]["pin"] = "••••" if data["telephony"].get("pin") else ""
         data.pop("devices", None)
         return data

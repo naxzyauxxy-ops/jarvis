@@ -1,7 +1,8 @@
 """Phone ringers. Default: ntfy (free, self-hostable) high-priority push with an Answer action.
 
 Ringers are pluggable: anything implementing `Ringer.ring(call)` can alert the
-user (e.g. a SIP softphone dialer or a USB GSM modem plug-in).
+user. comms.phone.PhoneRinger dials your real phone number through the active
+telephony carrier (SIP trunk, Bluetooth phone, GSM modem).
 """
 
 from __future__ import annotations
@@ -18,7 +19,10 @@ class Ringer(ABC):
     @abstractmethod
     async def ring(self, call, answer_url: str, details: str) -> tuple[bool, str]: ...
 
-    async def cancel(self, call) -> None:  # optional
+    def available(self) -> bool:
+        return True
+
+    async def cancel(self, call) -> None:  # optional: stop ringing (answered elsewhere / timed out)
         return None
 
 

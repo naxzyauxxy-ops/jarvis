@@ -36,6 +36,21 @@ J.A.R.V.I.S. can act on your PC, so these boundaries are enforced in code, and t
   permission layer does not depend on the model behaving, though: a prompt-injected request for an elevated
   action still stops at the approval gate.
 
+## Phone line
+- **Dialling.** Jarvis only ever dials your own number (`telephony.my_number`). No tool, prompt or device can
+  make it dial another number, so there is no toll-fraud path.
+- **Inbound allow-list.** Only allow-listed callers are answered (default: your cell). Everyone else is rejected
+  before the line is picked up.
+- **Access code.** Caller ID is spoofable, so inbound callers must enter a DTMF access code (three tries,
+  constant-time compare, audited). Without a code configured, phone sessions are **read-only**.
+- **Approvals.** Phone sessions are capped at *standard* and never approve elevated actions by default.
+- **Kill switch.** The kill switch and **Pause remote** reject inbound calls and hang up active ones. Calls are
+  capped at 30 minutes.
+- **Scanners.** On SIP, only the trunk's addresses (or Jarvis's random contact ID) are answered, so internet SIP
+  scanners are ignored.
+- **Encryption.** Signalling can use TLS, but media is plain RTP, like the phone network itself.
+- **Stored secrets.** The SIP password and access code are DPAPI-encrypted and masked in the HUD and API.
+
 ## Claude Code guardrails
 Claude Code runs with `cwd` set to your workspace (sub-paths are confined to it), `--permission-mode`
 (default `acceptEdits`), an explicit `--allowedTools` list, a `--max-budget-usd` cap (default $5) and a

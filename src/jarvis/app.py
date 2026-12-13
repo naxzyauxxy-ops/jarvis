@@ -14,6 +14,7 @@ from .brain.claude import Brain, BrainUnavailable
 from .brain.tools import Toolbox
 from .comms.calls import CallManager
 from .comms.notify import NtfyRinger
+from .comms.phone import PhoneBridge, PhoneRinger
 from .config import Config
 from .events import EventBus
 from .security.auth import AuthManager, Session
@@ -39,7 +40,9 @@ class Jarvis:
         self.telemetry = Telemetry(self.bus, self.config, extra_fn=self._telemetry_extra)
         self.tasks = TaskManager(self.config, self.bus)
         self.scheduler = Scheduler(self.config, self.bus)
-        self.calls = CallManager(self.config, self.bus, [NtfyRinger(self.config)], is_killed=lambda: self.broker.kill_switch)
+        self.phone = PhoneBridge(self)
+        self.calls = CallManager(self.config, self.bus, [PhoneRinger(self.phone), NtfyRinger(self.config)],
+                                 is_killed=lambda: self.broker.kill_switch)
         self.toolbox = Toolbox(self)
         self.brain = Brain(self.config, self.bus, self.toolbox)
         self.ws_clients: dict[Any, Session] = {}
@@ -61,6 +64,7 @@ class Jarvis:
         site = web.TCPSite(self._runner, host="127.0.0.1", port=self.port, reuse_address=False)
         await site.start()
         self.scheduler.start()
+        await self.phone.start()  # registers the SIP line (or opens the modem / phone) if enabled
         self._trimmer = asyncio.create_task(self._idle_trimmer())
         audit.record("daemon_start", "system", version=__version__, port=self.port)
         log.info("J.A.R.V.I.S. %s online at http://127.0.0.1:%d", __version__, self.port)
@@ -72,6 +76,7 @@ class Jarvis:
         self.tasks.cancel_all()
         if self.active_call:
             await self.active_call.close("shutdown")
+        await self.phone.stop()
         await self.voice.shutdown()
         if self._runner:
             await self._runner.cleanup()
@@ -89,7 +94,7 @@ class Jarvis:
         while True:
             await asyncio.sleep(120)
             quiet = not self.ws_clients and self.active_call is None and self.tasks.active_count() == 0 \
-                and not self.voice.alive
+                and not self.voice.alive and not self.phone.legs
             if quiet and not trimmed:
                 trim()
                 trimmed = True
@@ -134,6 +139,7 @@ class Jarvis:
             "approvals": self.broker.snapshot(),
             "schedules": self.scheduler.snapshot(),
             "voice": self.voice.snapshot(),
+            "telephony": self.phone.status(),
             "devices": self.auth.list_devices() if s.is_local else [],
             "autostart": autostart.is_enabled(),
             "uptime": time.time() - self.started,
@@ -147,6 +153,11 @@ class Jarvis:
             autostart.set_enabled(bool(self.config.get("autostart")))
         if any(k.startswith("voice.") for k in applied):
             asyncio.create_task(self.voice.shutdown())  # next call starts with the new voice settings
+        if any(k.startswith("telephony.") and k.split(".")[1] in ("enabled", "transport", "sip", "hfp", "gsm")
+               for k in applied):
+            asyncio.create_task(self.phone.start())  # re-register / reopen the line with new settings
+        elif any(k.startswith("telephony.") for k in applied):
+            self.phone._publish()
         self.bus.publish("config", config=self.config.public_view())
         return applied
 
@@ -176,6 +187,7 @@ class Jarvis:
             n = self.tasks.cancel_all()
             if self.active_call:
                 await self.active_call.close("kill switch")
+            await self.phone.hangup()
             await self.set_remote_paused(True, actor)
             if self.config.get("remote.serve_off_on_kill"):
                 from .system import tailscale
